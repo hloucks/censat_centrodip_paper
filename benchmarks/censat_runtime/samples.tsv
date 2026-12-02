@@ -1,0 +1,26 @@
+haplotype_id	sample	haplotype	source	assembly_file	url	notes
+HG00408_mat	HG00408	mat	HPRC Release 2	HG00408_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG00408/assemblies/freeze_2/HG00408_mat_hprc_r2_v1.fa.gz	
+HG00408_pat	HG00408	pat	HPRC Release 2	HG00408_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG00408/assemblies/freeze_2/HG00408_pat_hprc_r2_v1.fa.gz	
+HG00597_mat	HG00597	mat	HPRC Release 2	HG00597_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG00597/assemblies/freeze_2/HG00597_mat_hprc_r2_v1.fa.gz	
+HG00597_pat	HG00597	pat	HPRC Release 2	HG00597_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG00597/assemblies/freeze_2/HG00597_pat_hprc_r2_v1.fa.gz	
+HG00609_mat	HG00609	mat	HPRC Release 2	HG00609_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG00609/assemblies/freeze_2/HG00609_mat_hprc_r2_v1.fa.gz	
+HG00609_pat	HG00609	pat	HPRC Release 2	HG00609_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG00609/assemblies/freeze_2/HG00609_pat_hprc_r2_v1.fa.gz	
+HG01192_mat	HG01192	mat	HPRC Release 2	HG01192_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG01192/assemblies/freeze_2/HG01192_mat_hprc_r2_v1.fa.gz	
+HG01192_pat	HG01192	pat	HPRC Release 2	HG01192_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG01192/assemblies/freeze_2/HG01192_pat_hprc_r2_v1.fa.gz	
+HG01261_mat	HG01261	mat	HPRC Release 2	HG01261_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG01261/assemblies/freeze_2/HG01261_mat_hprc_r2_v1.fa.gz	
+HG01261_pat	HG01261	pat	HPRC Release 2	HG01261_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG01261/assemblies/freeze_2/HG01261_pat_hprc_r2_v1.fa.gz	
+HG02015_mat	HG02015	mat	HPRC Release 2	HG02015_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02015/assemblies/freeze_2/HG02015_mat_hprc_r2_v1.fa.gz	
+HG02015_pat	HG02015	pat	HPRC Release 2	HG02015_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02015/assemblies/freeze_2/HG02015_pat_hprc_r2_v1.fa.gz	
+HG02056_mat	HG02056	mat	HPRC Release 2	HG02056_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02056/assemblies/freeze_2/HG02056_mat_hprc_r2_v1.fa.gz	
+HG02056_pat	HG02056	pat	HPRC Release 2	HG02056_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02056/assemblies/freeze_2/HG02056_pat_hprc_r2_v1.fa.gz	
+HG02129_mat	HG02129	mat	HPRC Release 2	HG02129_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02129/assemblies/freeze_2/HG02129_mat_hprc_r2_v1.fa.gz	
+HG02129_pat	HG02129	pat	HPRC Release 2	HG02129_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02129/assemblies/freeze_2/HG02129_pat_hprc_r2_v1.fa.gz	
+HG02258_mat	HG02258	mat	HPRC Release 2	HG02258_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02258/assemblies/freeze_2/HG02258_mat_hprc_r2_v1.fa.gz	
+HG02258_pat	HG02258	pat	HPRC Release 2	HG02258_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG02258/assemblies/freeze_2/HG02258_pat_hprc_r2_v1.fa.gz	
+HG03834_mat	HG03834	mat	HPRC Release 2	HG03834_mat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG03834/assemblies/freeze_2/HG03834_mat_hprc_r2_v1.fa.gz	
+HG03834_pat	HG03834	pat	HPRC Release 2	HG03834_pat_hprc_r2_v1.fa.gz	s3://human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG03834/assemblies/freeze_2/HG03834_pat_hprc_r2_v1.fa.gz	
+HG002_hap1	HG002	hap1	HPRC HG002 freeze 2	HG002.hap1_for_genbank.fa.gz	https://s3-us-west-2.amazonaws.com/human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG002/assemblies/freeze_2/assembly_pipeline/ncbi_upload/HG002.hap1_for_genbank.fa.gz	
+HG002_hap2	HG002	hap2	HPRC HG002 freeze 2	HG002.hap2_for_genbank.fa.gz	https://s3-us-west-2.amazonaws.com/human-pangenomics/submissions/DC27718F-5F38-43B0-9A78-270F395F13E8--INT_ASM_PRODUCTION/HG002/assemblies/freeze_2/assembly_pipeline/ncbi_upload/HG002.hap2_for_genbank.fa.gz	
+HG002_v1.0.1_mat	HG002	mat	T2T HG002 Q100 v1.0.1	hg002v1.0.1_maternal.fa		
+HG002_v1.0.1_pat	HG002	pat	T2T HG002 Q100 v1.0.1	hg002v1.0.1_paternal.fa		
+CHM13	CHM13	haploid	T2T-CHM13 v2.0	chm13v2.0.fa.gz		manual-annotation reference

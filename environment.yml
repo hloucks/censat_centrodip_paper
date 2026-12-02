@@ -1,0 +1,15 @@
+name: censat_paper
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - python=3.12
+  - numpy
+  - pandas
+  - scipy
+  - matplotlib
+  - pysam
+  - bedtools
+  - htslib
+  - samtools
+  - mscorefonts
