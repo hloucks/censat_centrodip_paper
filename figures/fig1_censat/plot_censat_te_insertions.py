@@ -2,12 +2,15 @@
 """
 plot_censat_te_insertions.py
 
-Stacked bar plot of transposable elements inside satellite arrays.
+Transposable elements inside satellite arrays, two aligned panels:
+  top     mean number of elements per haplotype in each satellite group
+          (bars in the group's cenSat color, total on top)
+  bottom  share of each element type within the group (100% stacked bars,
+          greyscale fills and hatch patterns per element type)
 x-axis: satellite groups (Active HOR, Inactive HOR = hor + dhor, Monomeric,
-HSat1A, HSat1B, HSat2, HSat3, gSat, rDNA, and cenSat = all other satellites),
-each marked with its cenSat color. Bars: mean number of elements per
-haplotype, stacked by element type (RepeatMasker colors shared with the
-browser panel).
+HSat1A, HSat1B, HSat2, HSat3, bSat, gSat, rDNA; other categories, such as the
+generic cenSat category, are left out),
+each marked with its cenSat color.
 
 Element types (--mode):
   class  (main panel)  RepeatMasker classes DNA, LTR, LINE, SINE, Retroposon
@@ -66,16 +69,18 @@ CENSAT_COLORS = {
     'HSat3':      ( 51/255,  81/255, 137/255),
     'rDNA':       (102/255,  47/255, 144/255),
 }
-TE_CLASS_COLORS = {             # hues not used by CENSAT_COLORS
-    'LINE':       '#E3B505',    # mustard
-    'SINE':       '#7B3F00',    # chocolate
-    'LTR':        '#8A9A2E',    # olive
-    'DNA':        '#B9A089',    # taupe
-    'Retroposon': '#1F4D2B',    # forest green (SVA)
+# element types drawn as greyscale fills + black hatching, so the stacks
+# can't be confused with the satellite colors in the top panel
+TE_PATTERNS = {                 # class: (fill, hatch)
+    'DNA':        ('white',   '....'),
+    'LTR':        ('#D9D9D9', 'xxx'),
+    'LINE':       ('white',   '////'),
+    'SINE':       ('#808080', ''),
+    'Retroposon': ('black',   ''),
 }
 
 # x-axis: satellite groups (label, cenSat categories, swatch color);
-# 'cenSat' collects every category not listed elsewhere
+# categories not listed (e.g. the generic 'cenSat' category) are not plotted
 SAT_GROUPS = [
     ('Active HOR',   ['active_hor'],  'active_hor'),
     ('Inactive HOR', ['hor', 'dhor'], 'hor'),
@@ -84,9 +89,9 @@ SAT_GROUPS = [
     ('HSat1B',       ['HSat1B'],      'HSat1B'),
     ('HSat2',        ['HSat2'],       'HSat2'),
     ('HSat3',        ['HSat3'],       'HSat3'),
+    ('bSat',         ['bSat'],        'bSat'),
     ('gSat',         ['gSat'],        'gSat'),
     ('rDNA',         ['rDNA'],        'rDNA'),
-    ('cenSat',       None,            'cenSat'),
 ]
 
 # stacks, class mode: RepeatMasker classes in the order of Hoyt et al. 2022
@@ -105,10 +110,11 @@ YOUNG_CLASS = {'AluY': 'SINE', 'L1HS': 'LINE', 'HERV-K': 'LTR',
 
 
 def sat_group(cat):
+    """Satellite group for a cenSat category; None (not plotted) if unlisted."""
     for label, cats, _ in SAT_GROUPS:
-        if cats and cat in cats:
+        if cat in cats:
             return label
-    return 'cenSat'
+    return None
 
 
 def assign_group(df, mode, max_div):
@@ -174,14 +180,16 @@ def main():
     ap.add_argument('--chroms', nargs='*',
                     help='restrict to these chromosomes (default: all)')
     ap.add_argument('--no_legend', action='store_true')
+    ap.add_argument('--swatches', action='store_true',
+                    help='colored satellite squares under the x labels')
     ap.add_argument('--width_in', type=float, default=3.5)
-    ap.add_argument('--height_in', type=float, default=2.2)
+    ap.add_argument('--height_in', type=float, default=3.0)
     ap.add_argument('--font_size', type=float, default=10)
     args = ap.parse_args()
 
     young = args.mode == 'young'
     stacks = list(YOUNG_FAMILIES) if young else TE_CLASSES
-    stack_color = {t: TE_CLASS_COLORS[YOUNG_CLASS[t] if young else t]
+    stack_style = {t: TE_PATTERNS[YOUNG_CLASS[t] if young else t]
                    for t in stacks}
     sats = [g[0] for g in SAT_GROUPS]
 
@@ -196,6 +204,14 @@ def main():
             .reindex(index=sats, columns=stacks, fill_value=0)
             if counts.shape[1] else
             pd.DataFrame(0.0, index=sats, columns=stacks))
+
+    # per-haplotype total per satellite group, for the spread on the top panel
+    if counts.shape[1]:
+        group_of = [sat_group(c) for _, c in counts.columns]
+        hap_tot = (counts.T.groupby(group_of).sum().T
+                   .reindex(columns=sats, fill_value=0))
+    else:
+        hap_tot = pd.DataFrame(0, index=counts.index, columns=sats)
 
     base = os.path.splitext(args.out)[0]
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -216,59 +232,107 @@ def main():
         'font.weight': 'bold', 'axes.labelweight': 'bold', 'font.size': fs,
         'xtick.labelsize': fs * 0.9, 'ytick.labelsize': fs * 0.9,
         'axes.linewidth': lw,
+        'hatch.linewidth': 0.5 * k,
     })
-    fig, ax = plt.subplots(figsize=(args.width_in, args.height_in))
+    # two aligned panels: total per satellite group (top), share of each
+    # element type (bottom)
+    # constrained layout fits labels and legend inside the requested size.
+    # A hair-thin right column holds the legend, level with the proportion
+    # panel; the layout widens it to fit the legend.
+    fig = plt.figure(figsize=(args.width_in, args.height_in),
+                     layout='constrained')
+    fig.get_layout_engine().set(w_pad=0.02, h_pad=0.02, hspace=0.02,
+                                wspace=0)
+    gs = fig.add_gridspec(2, 2, width_ratios=[1, 0.001],
+                          height_ratios=[1, 1])
+    ax_n = fig.add_subplot(gs[0, 0])
+    ax_p = fig.add_subplot(gs[1, 0], sharex=ax_n)
+    ax_leg = fig.add_subplot(gs[1, 1])
+    ax_leg.axis('off')
     x = np.arange(len(sats))
-    bottom = np.zeros(len(sats))
-    for t in stacks:
-        ax.bar(x, mean[t].values, bottom=bottom, width=0.7,
-               color=stack_color[t], edgecolor='black', linewidth=0.4 * k,
-               zorder=2)
-        bottom += mean[t].values
+    total = mean.sum(axis=1).to_numpy()
+    sd = hap_tot.std(axis=0, ddof=1).fillna(0).to_numpy()   # across haplotypes
+    top = total + sd
+    sat_color = [CENSAT_COLORS[col] for _, _, col in SAT_GROUPS]
 
+    # --- top: totals, bars in the satellite group's color ---
+    ax_n.bar(x, total, width=0.7, color=sat_color, edgecolor='black',
+             linewidth=0.4 * k, zorder=2)
+    # error bars: standard deviation across haplotypes (lower end at 0)
+    ax_n.errorbar(x, total, yerr=[np.minimum(sd, total), sd], fmt='none',
+                  ecolor='black', elinewidth=0.6 * k, capsize=1.5 * k,
+                  capthick=0.6 * k, zorder=3)
     fmt = (lambda v: f'{v:.2g}' if v < 10 else f'{v:.0f}') if young \
         else (lambda v: f'{v:.0f}')
-    for xi, v in zip(x, bottom):
-        ax.text(xi, v + bottom.max() * 0.015, fmt(v), ha='center',
-                va='bottom', fontsize=fs * 0.75, fontweight='bold')
-    ax.set_ylim(0, bottom.max() * 1.12 if bottom.max() > 0 else 1)
-    ax.set_xlim(-0.55, len(x) - 0.45)
-    ax.yaxis.set_major_locator(MaxNLocator(nbins=5))
-    ax.set_ylabel(('Recently active elements\n' if young else 'TE annotations\n')
-                  + 'per haplotype (mean)', fontsize=fs)
+    for xi, v, t in zip(x, total, top):
+        ax_n.text(xi, t + top.max() * 0.02, fmt(v), ha='center',
+                  va='bottom', fontsize=fs * 0.75, fontweight='bold')
+    ax_n.set_ylim(0, top.max() * 1.2 if top.max() > 0 else 1)
+    ax_n.yaxis.set_major_locator(MaxNLocator(nbins=2))
+    # horizontal side labels, as in the pericentromere panel
+    ax_n.set_ylabel(('Young TEs' if young else 'TEs') + ' per\nhaplotype',
+                    fontsize=fs, rotation=0, ha='right', va='center',
+                    labelpad=4 * k)
+    ax_ntxt = fig.add_subplot(gs[0, 1])
+    ax_ntxt.axis('off')
+    ax_ntxt.legend(handles=[], title=f'n = {n_hap}\nhaplotypes',
+                   loc='center left', bbox_to_anchor=(1, 0.5), frameon=False,
+                   borderaxespad=0, alignment='left',
+                   title_fontproperties={'weight': 'bold', 'size': fs * 0.75})
 
-    # x labels with a cenSat-colored square under each bar
-    sw_pt = fs * 0.8
-    ax.set_xticks(x)
-    ax.set_xticklabels(sats, rotation=45, ha='right', rotation_mode='anchor')
-    ax.tick_params(axis='x', length=0, pad=sw_pt + 4 * k)
-    below_axis = ax.get_xaxis_transform() + ScaledTranslation(
-        0, -(sw_pt / 2 + 2 * k) / 72, fig.dpi_scale_trans)
-    for xi, (_, _, col) in zip(x, SAT_GROUPS):
-        ax.scatter([xi], [0], marker='s', s=sw_pt ** 2,
-                   color=CENSAT_COLORS[col], edgecolors='black',
-                   linewidths=0.4 * k, clip_on=False, zorder=5,
-                   transform=below_axis)
-    for side in ('top', 'right'):
-        ax.spines[side].set_visible(False)
-    ax.tick_params(axis='y', width=lw, length=4 * k, direction='out')
-    for lab in ax.get_xticklabels() + ax.get_yticklabels():
-        lab.set_fontweight('bold')
+    # --- bottom: proportions (groups with no elements left empty) ---
+    share = mean.div(np.where(total > 0, total, np.nan), axis=0).fillna(0) * 100
+    bottom = np.zeros(len(sats))
+    for t in stacks:
+        ax_p.bar(x, share[t].values, bottom=bottom, width=0.7,
+                 color=stack_style[t][0], hatch=stack_style[t][1],
+                 edgecolor='black', linewidth=0.4 * k,
+                 zorder=2)
+        bottom += share[t].values
+    ax_p.set_ylim(0, 100)
+    ax_p.set_yticks([0, 50, 100])
+    ax_p.set_ylabel('% of\nTEs', fontsize=fs, rotation=0, ha='right',
+                    va='center', labelpad=4 * k)
+    ax_p.set_xlim(-0.55, len(x) - 0.45)
 
-    ax.text(0.99, 0.98, f'n = {n_hap} haplotypes', transform=ax.transAxes,
-            ha='right', va='top', fontsize=fs * 0.75, fontweight='bold')
-    if not args.no_legend:          # top of the stack first
-        handles = [mpatches.Patch(facecolor=stack_color[t], edgecolor='black',
+    # x labels, optionally with a cenSat-colored square under each bar (off
+    # by default: the top panel's bars already carry the satellite colors)
+    sw_pt = fs * 0.8 if args.swatches else 0
+    ax_p.set_xticks(x)
+    ax_p.set_xticklabels(sats, rotation=45, ha='right', rotation_mode='anchor')
+    ax_p.tick_params(axis='x', length=0, pad=sw_pt + 3 * k)
+    ax_n.tick_params(axis='x', length=0, labelbottom=False)
+    if args.swatches:
+        below_axis = ax_p.get_xaxis_transform() + ScaledTranslation(
+            0, -(sw_pt / 2 + 2 * k) / 72, fig.dpi_scale_trans)
+        for xi, col in zip(x, sat_color):
+            ax_p.scatter([xi], [0], marker='s', s=sw_pt ** 2, color=col,
+                         edgecolors='black', linewidths=0.4 * k,
+                         clip_on=False, zorder=5, transform=below_axis)
+    for ax in (ax_n, ax_p):
+        for side in ('top', 'right'):
+            ax.spines[side].set_visible(False)
+        ax.tick_params(axis='y', width=lw, length=4 * k, direction='out')
+        for lab in ax.get_xticklabels() + ax.get_yticklabels():
+            lab.set_fontweight('bold')
+    fig.align_ylabels([ax_n, ax_p])
+
+    # legend for the proportion stacks: one row above the top panel, in
+    # bottom-to-top stack order reading left to right
+    # legend for the proportion stacks: one column right of the proportion
+    # panel, top of the stack first
+    if not args.no_legend:
+        handles = [mpatches.Patch(facecolor=stack_style[t][0],
+                                  hatch=stack_style[t][1], edgecolor='black',
                                   linewidth=0.4 * k, label=t)
                    for t in reversed(stacks)]
-        ax.legend(handles=handles, loc='upper right',
-                  bbox_to_anchor=(0.99, 0.90), frameon=False,
-                  handlelength=1.0, handleheight=0.9, handletextpad=0.35,
-                  borderaxespad=0, labelspacing=0.3,
-                  prop={'weight': 'bold', 'size': fs * 0.75})
+        ax_leg.legend(handles=handles, loc='center left',
+                      bbox_to_anchor=(1, 0.5), frameon=False,
+                      handlelength=1.5, handleheight=1.1, handletextpad=0.3,
+                      labelspacing=0.3, borderaxespad=0,
+                      prop={'weight': 'bold', 'size': fs * 0.75})
 
-    fig.tight_layout(pad=0.2)
-    plt.savefig(args.out, bbox_inches='tight', pad_inches=0.03, dpi=600)
+    plt.savefig(args.out, dpi=600)          # exactly --width_in x --height_in
     plt.close()
     print(f'Saved {args.out}')
 

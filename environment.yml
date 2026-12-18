@@ -11,5 +11,8 @@ dependencies:
   - pysam
   - bedtools
   - htslib
-  - samtools
+  - samtools>=1.20
   - mscorefonts
+  - pip
+  - pip:
+      - moddotplot==1.0.2

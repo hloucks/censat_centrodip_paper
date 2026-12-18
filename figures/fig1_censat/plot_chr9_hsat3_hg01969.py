@@ -2,39 +2,70 @@
 """
 plot_chr9_hsat3_hg01969.py
 
-Browser plot of the chr9 HSat3 region for one HPRC individual's haplotypes
-(default HG01969; pat/hap1 above mat/hap2). Tracks per haplotype:
-cenSat | satellite strand | RepeatMasker class.
+Browser plot of the chr9 HSat3 region for the two haplotypes of HPRC
+HG01969 (chr9 contigs from the HPRC chromAlias files, hardcoded in
+HAPLOTYPES). Both haplotypes use the same layout:
 
-Window: start of the active HOR to the end of the main HSat3 array (the
-largest block of HSat3 intervals merged across gaps <= --hsat3_merge_kb).
+                  [ModDotPlot triangle of the main HSat3 array, with --fasta]
+    HG01969_pat
+      strand
+      cenSat
+      [array labels, bracketed below each array]
+                  [triangle]
+    HG01969_mat
+      strand
+      cenSat
+      [array labels, bracketed below each array]
 
-Legend: three groups (Satellite, Strand, RepeatMasker) above the tracks;
-the Satellite group lists every cenSat category so it can serve as the key
-for the whole figure. The color dictionaries below are shared with the other
-figure scripts; keep them identical.
+The mat block is raised so its triangle rises beside the pat block, as close
+as it can come without touching it.
+
+Labeled arrays: the active alpha-satellite HOR (name only) and every HSat
+array of at least --label_min_mb, with its annotated length (sum of its
+cenSat intervals, merged across gaps <= --merge_kb).
+
+Window: start of the active HOR to the end of the main HSat3 array. Both
+haplotypes share one bp-per-inch scale. Strand: + black, - white,
+unannotated grey. No legend (the figure key is made separately). Keep
+CENSAT_COLORS identical to the other figure scripts.
+
+Self-identity triangle (ModDotPlot; Sweeten et al. 2024): the main HSat3
+array is cut into --window_kb windows and ModDotPlot estimates the identity
+of every window pair from k-mer sketches (needs samtools and moddotplot on
+PATH). Each cell is a window pair, paler at lower identity, white below
+ModDotPlot's identity cutoff. Orientation comes from a second ModDotPlot run
+with forward-only k-mers: a pair that is found with canonical k-mers but not
+with forward k-mers matches only as a reverse complement, so it is drawn
+purple (inverted); otherwise blue (same orientation). Results are cached next
+to --out, so later runs only replot.
 
 Usage:
     python3 plot_chr9_hsat3_hg01969.py \
-        --resolved chr9_hsat3_resolved.tsv \
         --censat_dir /path/to/HPRC/censats \
         --strand_dir /path/to/HPRC_strand \
-        --rm_dir /path/to/HPRC/RepeatMasker \
-        --width_in 2.94 --height_in 1.08 --font_size 7 --no_legend \
+        --fasta HG01969_pat.fa.gz HG01969_mat.fa.gz \
+        --width_in 2.94 --font_size 7 \
         --out chr9_hsat3_hg01969.pdf
 """
 
 import os
 import re
-import csv
-import math
 import argparse
+import glob
+import subprocess
+import tempfile
+import numpy as np
 import matplotlib
 matplotlib.use('Agg')
 matplotlib.rcParams['pdf.fonttype'] = 42   # editable text in Illustrator
 matplotlib.rcParams['ps.fonttype'] = 42
 import matplotlib.pyplot as plt
 import matplotlib.patches as mpatches
+from matplotlib.transforms import Affine2D
+
+# (haplotype, chr9 contig); pat is drawn on top
+HAPLOTYPES = [('HG01969_pat', 'HG01969#1#CM088690.1'),
+              ('HG01969_mat', 'HG01969#2#CM088702.1')]
 
 # --- shared figure colors (keep identical across figure scripts) ---
 CENSAT_COLORS = {
@@ -51,23 +82,13 @@ CENSAT_COLORS = {
     'HSat3':      ( 51/255,  81/255, 137/255),
     'rDNA':       (102/255,  47/255, 144/255),
 }
-NONSAT_COLOR = '#E0E0E0'        # unannotated sequence in satellite bars
+NONSAT_COLOR = '#E0E0E0'        # unannotated sequence in both tracks
 DEFAULT_COLOR = (0.75, 0.75, 0.75)
-STRAND_COLORS = {'+': '#404040', '-': '#B3B3B3'}
-TE_CLASS_COLORS = {             # hues not used by CENSAT_COLORS
-    'LINE':       '#E3B505',    # mustard
-    'SINE':       '#7B3F00',    # chocolate
-    'LTR':        '#8A9A2E',    # olive
-    'DNA':        '#B9A089',    # taupe
-    'Retroposon': '#1F4D2B',    # forest green (SVA)
-}
-RM_REPEAT_COLORS = {            # non-TE RepeatMasker classes, drawn under TEs
-    'Satellite':     '#9E9E9E',   # medium grey
-    'Simple_repeat': '#F2E6A6',   # pale yellow (HSat3 (CATTC)n)
-}
-RM_OTHER_COLOR = '#F2F2F2'      # Low_complexity, Unknown, RNA genes, ...
+STRAND_COLORS = {'+': 'black', '-': 'white'}
+TRI_COLORS = {'+': (0.31, 0.64, 0.88), '-': (0.56, 0.11, 0.79)}  # blue, purple
 
 SKIP_CATS = {'ct', 'gap', 'GAP'}
+HSAT_CATS = ['HSat1A', 'HSat1B', 'HSat2', 'HSat3']
 FONTS = ['Arial', 'Helvetica', 'Liberation Sans', 'DejaVu Sans']
 
 
@@ -76,8 +97,7 @@ FONTS = ['Arial', 'Helvetica', 'Liberation Sans', 'DejaVu Sans']
 # ---------------------------------------------------------------------------
 
 def simplify_category(name):
-    base = re.sub(r'\(.*', '', name).strip()
-    low = base.lower()
+    low = re.sub(r'\(.*', '', name).strip().lower()
     if low.startswith('ct'):
         return 'ct'
     norm = {
@@ -86,155 +106,192 @@ def simplify_category(name):
         'hsat1a': 'HSat1A', 'hsat1b': 'HSat1B', 'hsat2': 'HSat2',
         'hsat3': 'HSat3', 'rdna': 'rDNA', 'gap': 'GAP',
     }
-    return norm.get(low, base)
+    return norm.get(low, low)
 
 
-def find_bed(directory, sample_id, suffix):
-    path = os.path.join(directory, f'{sample_id}_hprc_r2_v1.{suffix}')
-    return path if os.path.exists(path) else None
-
-
-def read_bed(path, contig, min_cols):
-    if not path:
+def read_bed(path, contig):
+    """Rows of a BED file on one contig (nothing if the file is missing)."""
+    if not path or not os.path.exists(path):
         return
     with open(path) as f:
         for line in f:
-            if not line.startswith(contig):
-                continue
-            p = line.rstrip('\n').split('\t')
-            if len(p) >= min_cols and p[0] == contig:
-                yield p
+            if line.startswith(contig):
+                p = line.rstrip('\n').split('\t')
+                if p[0] == contig:
+                    yield p
 
 
-def load_censat(path, contig):
-    return sorted((int(p[1]), int(p[2]), simplify_category(p[3]))
-                  for p in read_bed(path, contig, 4))
-
-
-def main_hsat3_block(censat, merge_bp):
-    """Largest run of HSat3 intervals merged across gaps <= merge_bp."""
-    blocks = []
-    for s, e, c in censat:
-        if c != 'HSat3':
-            continue
-        if blocks and s - blocks[-1][1] <= merge_bp:
-            blocks[-1][1] = max(blocks[-1][1], e)
-        else:
-            blocks.append([s, e])
-    return max(blocks, key=lambda b: b[1] - b[0]) if blocks else None
-
-
-def compute_window(censat, merge_bp):
-    """Active HOR start to the end of the main HSat3 array."""
-    active = [s for s, _, c in censat if c == 'active_hor']
-    block = main_hsat3_block(censat, merge_bp)
-    if not active or not block:
-        raise SystemExit('Need both an active HOR and an HSat3 array on the '
-                         'contig to define the window')
-    return min(active), block[1]
-
-
-def load_clipped(path, contig, ws, we, min_cols, key_col):
+def blocks_of(censat, cat, merge_bp):
+    """Arrays of one category: intervals merged across gaps <= merge_bp,
+    as [(start, end, annotated_bp), ...]."""
     out = []
-    for p in read_bed(path, contig, min_cols):
-        s, e = int(p[1]), int(p[2])
-        if e > ws and s < we:
-            out.append((max(s, ws), min(e, we), p[key_col].strip()))
+    for s, e, c in censat:
+        if c != cat:
+            continue
+        if out and s - out[-1][1] <= merge_bp:
+            out[-1][1] = max(out[-1][1], e)
+            out[-1][2] += e - s
+        else:
+            out.append([s, e, e - s])
     return out
 
 
-def rm_class(raw):
-    """'LINE/L1' -> 'LINE'; uncertain classes like 'LTR?' stay as they are."""
-    return raw.split('/')[0].strip()
+def load_haplotype(sid, contig, args):
+    """Window, clipped tracks and array labels for one haplotype."""
+    merge_bp = args.merge_kb * 1e3
+    censat_bed = os.path.join(args.censat_dir, f'{sid}_hprc_r2_v1.cenSat.bed')
+    if not os.path.exists(censat_bed):
+        raise SystemExit(f'No cenSat bed for {sid}: {censat_bed}')
+    censat = sorted((int(p[1]), int(p[2]), simplify_category(p[3]))
+                    for p in read_bed(censat_bed, contig) if len(p) >= 4)
+    active = blocks_of(censat, 'active_hor', merge_bp)
+    hsat3 = blocks_of(censat, 'HSat3', merge_bp)
+    if not active or not hsat3:
+        raise SystemExit(f'{sid}: need an active HOR and an HSat3 array')
+    main_hsat3 = max(hsat3, key=lambda b: b[1] - b[0])
+    ws, we = min(b[0] for b in active), main_hsat3[1]
 
+    # labels: (start, end, name, annotated bp)
+    labels = [(*max(active, key=lambda b: b[2])[:2], 'active HOR',
+               max(b[2] for b in active))]
+    for cat in HSAT_CATS:
+        labels += [(s, e, cat, bp) for s, e, bp in blocks_of(censat, cat, merge_bp)
+                   if bp >= args.label_min_mb * 1e6 and e > ws and s < we]
 
-def rm_color(raw):
-    c = rm_class(raw)
-    return TE_CLASS_COLORS.get(c) or RM_REPEAT_COLORS.get(c, RM_OTHER_COLOR)
-
-
-def nice_scale(span_bp):
-    """Round scale-bar length about 1/6 of the window."""
-    for v in (1e5, 2e5, 5e5, 1e6, 2e6, 5e6, 1e7, 2e7):
-        if v >= span_bp / 6:
-            return v
-    return 5e7
+    def clip(rows):
+        return [(max(s, ws), min(e, we), v) for s, e, v in rows
+                if e > ws and s < we]
+    strand_bed = os.path.join(args.strand_dir,
+                              f'{sid}_hprc_r2_v1.SatelliteStrand.bed')
+    return dict(
+        sid=sid, contig=contig, ws=ws, we=we, labels=sorted(labels),
+        hsat3=tuple(main_hsat3[:2]),
+        censat=clip((s, e, c) for s, e, c in censat if c not in SKIP_CATS),
+        strand=clip((int(p[1]), int(p[2]), p[5].strip())
+                    for p in read_bed(strand_bed, contig) if len(p) >= 6))
 
 
 # ---------------------------------------------------------------------------
-# Legend: one matplotlib legend per group, header text to its left
+# Self-identity of the main HSat3 array (ModDotPlot)
 # ---------------------------------------------------------------------------
 
-def legend_groups(lw):
-    def patch(color, label):
-        return mpatches.Patch(facecolor=color, edgecolor='black',
-                              linewidth=lw * 0.4, label=label)
-    return [
-        ('Satellite', [patch(c, n) for n, c in CENSAT_COLORS.items()]),
-        ('Strand', [patch(STRAND_COLORS['+'], '+'),
-                    patch(STRAND_COLORS['-'], '\u2212')]),
-        ('RepeatMasker', [patch(c, n) for n, c in TE_CLASS_COLORS.items()]
-                         + [patch(c, n.replace('_', ' '))
-                            for n, c in RM_REPEAT_COLORS.items()]
-                         + [patch(RM_OTHER_COLOR, 'Other')]),
-    ]
+def read_bedpe(path, win):
+    """ModDotPlot .bedpe -> {(i, j): identity} with i <= j window indices
+    (its coordinates start at 1)."""
+    out = {}
+    with open(path) as f:
+        for line in f:
+            if line.startswith('#'):
+                continue
+            p = line.split('\t')
+            i, j = (int(p[1]) - 1) // win, (int(p[4]) - 1) // win
+            out[min(i, j), max(i, j)] = float(p[6])
+    return out
 
 
-LEGEND_KW = dict(frameon=False, borderpad=0, borderaxespad=0,
-                 labelspacing=0.3, columnspacing=0.8, handlelength=1.0,
-                 handleheight=0.9, handletextpad=0.3)
-
-
-def row_order(handles, ncol):
-    """matplotlib fills legend columns first; reorder so entries read by row."""
-    nrow = math.ceil(len(handles) / ncol)
-    return [handles[r * ncol + c] for c in range(ncol) for r in range(nrow)
-            if r * ncol + c < len(handles)]
-
-
-def fit_legends(groups, width_in, fs):
+def self_identity(d, fasta, args):
     """
-    For each group, the most columns that fit in width_in (measured on a
-    scratch figure) and the resulting legend height. Returns the header
-    column width and [(header, handles, ncol, height_in), ...].
+    Run ModDotPlot on the main HSat3 array twice, with canonical k-mers
+    (identity of every pair) and with --forward (pairs that match in the
+    same orientation). Cached in <out>_<sid>_moddotplot.tsv; rebuilt if the
+    region, window or identity cutoff change, or with --recompute.
+    Returns (n_windows, window_bp, {(i, j): (strand, identity %)}).
     """
-    lfs = fs * 0.85
-    prop = {'weight': 'bold', 'size': lfs}
-    scratch = plt.figure(figsize=(width_in, 2))
-    r = scratch.canvas.get_renderer()
+    start, end = d['hsat3']
+    win = int(args.window_kb * 1e3)
+    n = -(-(end - start) // win)             # ModDotPlot keeps the last,
+    key = (f'# {d["contig"]}\t{start}\t{end}\t{win}\t'   # partial window
+           f'id {args.mdp_id}')
+    cache = f'{os.path.splitext(args.out)[0]}_{d["sid"]}_moddotplot.tsv'
 
-    def size_in(artist):
-        bb = artist.get_window_extent(r)
-        return bb.width / scratch.dpi, bb.height / scratch.dpi
+    if not args.recompute and os.path.exists(cache):
+        with open(cache) as f:
+            if f.readline().rstrip('\n') == key:
+                hits = {}
+                for line in f:
+                    i, j, strand, ident = line.split()
+                    hits[int(i), int(j)] = (strand, float(ident))
+                print(f'{d["sid"]}: read {len(hits)} window pairs from {cache}')
+                return n, win, hits
 
-    head_w = max(size_in(scratch.text(0, 0, g + ':', fontsize=lfs,
-                                      fontweight='bold'))[0]
-                 for g, _ in groups) + lfs * 0.6 / 72
-    out = []
-    for head, handles in groups:
-        for ncol in range(len(handles), 0, -1):
-            leg = scratch.legend(handles=row_order(handles, ncol), ncol=ncol,
-                                 prop=prop, **LEGEND_KW)
-            w, h = size_in(leg)
-            leg.remove()
-            if w <= width_in - head_w or ncol == 1:
-                break
-        out.append((head, handles, ncol, h))
-    plt.close(scratch)
-    return head_w, out
+    print(f'{d["sid"]}: ModDotPlot on {n} x {win // 1000} kb windows of '
+          f'{d["contig"]}:{start}-{end}')
+    name = f'{d["sid"]}_HSat3'
+    with tempfile.TemporaryDirectory() as tmp:
+        fa = os.path.join(tmp, f'{name}.fa')
+        seq = subprocess.run(['samtools', 'faidx', fasta,
+                              f'{d["contig"]}:{start + 1}-{end}'],
+                             check=True, capture_output=True, text=True).stdout
+        with open(fa, 'w') as f:
+            f.write(f'>{name}\n' + seq.split('\n', 1)[1])
+        runs = {}
+        for mode, extra in (('canonical', []), ('forward', ['--forward'])):
+            subprocess.run(['moddotplot', 'static', '-f', fa, '-w', str(win),
+                            '-id', str(args.mdp_id), '--no-plot',
+                            '-o', os.path.join(tmp, mode)] + extra,
+                           check=True, capture_output=True, text=True)
+            bedpe, = glob.glob(os.path.join(tmp, mode, '**', '*.bedpe'),
+                               recursive=True)
+            runs[mode] = read_bedpe(bedpe, win)
+
+    hits = {pair: ('+' if pair in runs['forward'] else '-', ident)
+            for pair, ident in runs['canonical'].items() if pair[0] != pair[1]}
+    with open(cache, 'w') as f:
+        f.write(key + '\n')
+        for (i, j), (strand, ident) in sorted(hits.items()):
+            f.write(f'{i}\t{j}\t{strand}\t{ident:.2f}\n')
+    print(f'{d["sid"]}: {len(hits)} of {n * (n - 1) // 2} window pairs above '
+          f'{args.mdp_id}% identity; cached in {cache}')
+    return n, win, hits
 
 
-def draw_legend(fig, rows, head_w, x0, y_top, fs, fig_w, fig_h):
-    lfs = fs * 0.85
-    gap = lfs * 0.35 / 72
-    y = y_top
-    for head, handles, ncol, h in rows:
-        fig.text(x0 / fig_w, (y - lfs * 0.65 / 72) / fig_h, head + ':',
-                 ha='left', va='center', fontsize=lfs, fontweight='bold')
-        fig.legend(handles=row_order(handles, ncol), loc='upper left',
-                   ncol=ncol, bbox_to_anchor=((x0 + head_w) / fig_w, y / fig_h),
-                   prop={'weight': 'bold', 'size': lfs}, **LEGEND_KW)
-        y -= h + gap
+def triangle_rgba(n, hits, id_min):
+    """n x n RGBA image (rows j, columns i) for the lower half (j >= i):
+    blue same orientation, purple inverted, paler at lower identity; white
+    where a pair did not align. The other half is transparent."""
+    img = np.zeros((n, n, 4))
+    img[np.tril_indices(n)] = (1, 1, 1, 1)
+    for (i, j), (strand, ident) in hits.items():
+        t = 0.15 + 0.85 * np.clip((ident - id_min) / (100 - id_min), 0, 1)
+        base = np.array(TRI_COLORS[strand])
+        img[j, i, :3] = 1 - t * (1 - base)
+    for i in range(n):                       # each window vs itself
+        img[i, i, :3] = TRI_COLORS['+']
+    return img
+
+
+# ---------------------------------------------------------------------------
+# Placing the size labels (text measured on the figure before its height
+# is final)
+# ---------------------------------------------------------------------------
+
+def measure_in(fig, artist):
+    """Width and height of an artist in inches; removes it afterwards."""
+    bb = artist.get_window_extent(fig.canvas.get_renderer())
+    artist.remove()
+    return bb.width / fig.dpi, bb.height / fig.dpi
+
+
+def pack_labels(items, track_x0, track_x1, gap_in):
+    """
+    items: [(x0, x1, text, width)] in inches for one haplotype. Each label is
+    centred on its array (kept inside the track); if it would overlap the
+    label to its left it is nudged right by up to its own width, otherwise
+    it goes to a new row. Returns [(x0, x1, text, centre_x, row)], n_rows.
+    """
+    ends, out = [], []
+    for x0, x1, text, w in sorted(items, key=lambda i: i[0] + i[1]):
+        tx = max(track_x0, min((x0 + x1 - w) / 2, track_x1 - w))
+        row = next((r for r, end in enumerate(ends)
+                    if max(tx, end + gap_in) - tx <= w
+                    and max(tx, end + gap_in) + w <= track_x1), None)
+        if row is None:
+            row = len(ends)
+            ends.append(0)
+        tx = max(tx, ends[row] + gap_in) if ends[row] else tx
+        ends[row] = tx + w
+        out.append((x0, x1, text, tx + w / 2, row))
+    return out, len(ends)
 
 
 # ---------------------------------------------------------------------------
@@ -244,150 +301,200 @@ def draw_legend(fig, rows, head_w, x0, y_top, fs, fig_w, fig_h):
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--resolved', required=True)
     ap.add_argument('--censat_dir', required=True)
     ap.add_argument('--strand_dir', required=True)
-    ap.add_argument('--rm_dir', required=True)
-    ap.add_argument('--sample', default='HG01969')
     ap.add_argument('--out', default='chr9_hsat3_hg01969.pdf')
-    ap.add_argument('--hsat3_merge_kb', type=float, default=50,
-                    help='merge HSat3 intervals closer than this (kb)')
-    ap.add_argument('--scale_mb', type=float,
-                    help='scale bar length in Mb (default: automatic)')
-    ap.add_argument('--no_legend', action='store_true')
+    ap.add_argument('--merge_kb', type=float, default=50,
+                    help='merge intervals of one category closer than this '
+                         '(kb) into one array')
+    ap.add_argument('--label_min_mb', type=float, default=2.0,
+                    help='label HSat arrays at least this large (Mb)')
+    ap.add_argument('--no_legend', action='store_true',
+                    help='accepted for older commands; there is no legend')
     ap.add_argument('--width_in', type=float, default=7.2)
     ap.add_argument('--height_in', type=float,
                     help='track heights are scaled to fit this height')
     ap.add_argument('--font_size', type=float, default=10)
+    # ModDotPlot triangles (drawn only when --fasta is given)
+    ap.add_argument('--fasta', nargs=2, metavar=('PAT_FA', 'MAT_FA'),
+                    help='indexed assembly FASTAs (samtools faidx); draws a '
+                         'ModDotPlot triangle under each HSat3 array')
+    ap.add_argument('--window_kb', type=float, default=20)
+    ap.add_argument('--mdp_id', type=float, default=86.0,
+                    help='ModDotPlot -id: pairs below this identity (%%) '
+                         'are left white (ModDotPlot default 86)')
+    ap.add_argument('--id_min', type=float, default=86,
+                    help='identity (%%) drawn palest; 100%% is full color')
+    ap.add_argument('--recompute', action='store_true',
+                    help='ignore cached ModDotPlot results')
     args = ap.parse_args()
 
+    # --- data: pat on top, mat below ---
+    pat, mat = (load_haplotype(sid, contig, args)
+                for sid, contig in HAPLOTYPES)
+    for d in (pat, mat):
+        print(f'{d["sid"]}: {d["ws"] / 1e6:.2f}-{d["we"] / 1e6:.2f} Mb; '
+              + '; '.join(f'{n} {bp / 1e6:.2f} Mb' for *_, n, bp in d['labels']))
+    for d, fa in zip((pat, mat), args.fasta or ()):
+        d['n_win'], d['win'], d['hits'] = self_identity(d, fa, args)
+        ids = [v for _, v in d['hits'].values()]
+        if ids:
+            print(f'{d["sid"]}: identity 5/50/95th percentile '
+                  + '/'.join(f'{q:.1f}' for q in np.percentile(ids, [5, 50, 95]))
+                  + f'; inverted pairs {sum(s == "-" for s, _ in d["hits"].values()) / len(ids):.0%}')
+
+    # --- sizes (inches unless noted), all following the font size ---
     fs = args.font_size
     k = fs / 10
-    lw = 1.3 * k
+    lab_fs = fs * 0.75                       # array size labels (pt)
+    LEFT, RIGHT = 0.55 * k, 0.08             # track labels on the left
+    track_w = args.width_in - LEFT - RIGHT
+    bp_per_in = max(d['we'] - d['ws'] for d in (pat, mat)) / track_w
+    row_h = lab_fs * 2.4 / 72                # one row of two-line labels
+    brk = lab_fs * 0.6 / 72                  # bracket strip above the bars
+    TRACK_GAP = fs * 0.3 / 72                # between cenSat and strand
+    HAP_GAP = fs * 0.2 / 72                  # pat labels to mat triangle
+    H_NAME = fs * 1.4 / 72
+    H_CENSAT, H_STRAND = 0.20, 0.10
     plt.rcParams.update({'font.family': 'sans-serif', 'font.sans-serif': FONTS,
                          'font.weight': 'bold', 'font.size': fs})
-    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
 
-    LEFT, RIGHT = 0.90 * k, 0.08            # track labels on the left
-    head_w, leg_rows = fit_legends(legend_groups(lw),
-                                   args.width_in - LEFT - RIGHT, fs)
-    leg_h = 0 if args.no_legend else (sum(r[3] for r in leg_rows)
-                                      + 2 * fs * 0.85 * 0.35 / 72)
+    # figure created now so text can be measured; its height is set below
+    fig = plt.figure(figsize=(args.width_in, 1))
 
-    # --- data ---
-    with open(args.resolved) as f:
-        rows = [r for r in csv.DictReader(f, delimiter='\t')
-                if args.sample in r['sample']]
-    if not rows:
-        raise SystemExit(f'No {args.sample} samples found in {args.resolved}')
-    rows.sort(key=lambda r: (0 if re.search(r'pat|hap1', r['sample']) else 1,
-                             r['sample']))
-    data = []
-    for r in rows:
-        sid, contig = r['sample'], r['contig']
-        cbed = find_bed(args.censat_dir, sid, 'cenSat.bed')
-        if not cbed:
-            print(f'No cenSat bed for {sid}')
-            continue
-        censat = load_censat(cbed, contig)
-        ws, we = compute_window(censat, args.hsat3_merge_kb * 1e3)
-        hsat3_mb = sum(min(e, we) - max(s, ws) for s, e, c in censat
-                       if c == 'HSat3' and e > ws and s < we) / 1e6
-        data.append(dict(
-            sid=sid, contig=contig, ws=ws, we=we, hsat3_mb=hsat3_mb,
-            censat=[(max(s, ws), min(e, we), c) for s, e, c in censat
-                    if c not in SKIP_CATS and e > ws and s < we],
-            strand=load_clipped(find_bed(args.strand_dir, sid,
-                                         'SatelliteStrand.bed'),
-                                contig, ws, we, 6, 5),
-            rm=load_clipped(find_bed(args.rm_dir, sid, 'RepeatMasker.bed'),
-                            contig, ws, we, 7, 6)))
-        print(f'{sid}: {ws / 1e6:.2f}-{we / 1e6:.2f} Mb, HSat3={hsat3_mb:.2f} Mb')
-    n = len(data)
+    def to_x(bp, d):
+        return LEFT + (bp - d['ws']) / bp_per_in
 
-    # --- layout (inches) ---
-    H_LABEL, H_CENSAT, H_STRAND, H_RM = 0.19, 0.20, 0.10, 0.14
-    GAP = 0.10
-    TOP = 0.02 + (leg_h + 0.10 * k if leg_h else 0)
-    BOT = 0.30 * k                           # scale bar
-    if args.height_in:
-        sc = (args.height_in - TOP - BOT) / (
-            n * (H_LABEL + H_CENSAT + H_STRAND + H_RM + GAP) - GAP)
-        H_CENSAT, H_STRAND, H_RM, GAP = (v * sc for v in
-                                         (H_CENSAT, H_STRAND, H_RM, GAP))
-        H_LABEL = max(H_LABEL * sc, fs * 1.3 / 72)   # room for the label text
-    BLOCK = H_LABEL + H_CENSAT + H_STRAND + H_RM
-    fig_h = TOP + n * (BLOCK + GAP) - GAP + BOT
+    for d in (pat, mat):
+        items = []
+        for s, e, name, bp in d['labels']:
+            text = (name if name == 'active HOR'
+                    else f'{name}\n{bp / 1e6:.2f} Mb')
+            w = measure_in(fig, fig.text(0, 0, text, fontsize=lab_fs,
+                                         fontweight='bold'))[0]
+            items.append((to_x(s, d), to_x(e, d), text, w))
+        d['packed'], d['n_rows'] = pack_labels(items, LEFT, to_x(d['we'], d),
+                                                lab_fs * 0.8 / 72)
 
-    fig = plt.figure(figsize=(args.width_in, fig_h))
+    TOP = BOT = 0.02
+    for d in (pat, mat):
+        d['band'] = brk + d['n_rows'] * row_h  # brackets + label rows below
+        # triangle above the strand track: 45 degrees, so half as tall as wide
+        d['tri_h'] = (d['n_win'] * d['win'] / bp_per_in / 2
+                      if 'hits' in d else 0)
+        # the name sits just above the strand track, left of the triangle
+        d['top'] = max(d['tri_h'], H_NAME)
+        name_w = measure_in(fig, fig.text(0, 0, d['sid'], fontsize=fs * 0.9,
+                                          fontweight='bold'))[0]
+        if d['tri_h'] and name_w > to_x(d['hsat3'][0], d):
+            print(f'WARNING: {d["sid"]} label runs into its triangle')
+
+    def place(h_c, h_s):
+        """Triangle-base heights of pat and mat, measured from the bottom of
+        the pat labels, and the figure height. The mat block is raised until
+        its triangle, where it sits under the pat tracks (left of the pat
+        track end), or its name, is HAP_GAP below the pat labels; the rest of
+        the mat triangle rises beside the pat block."""
+        def stack(d):                        # block bottom -> triangle base
+            return d['band'] + h_c + h_s + 2 * TRACK_GAP
+        base_p = stack(pat)
+        overlap = to_x(pat['we'], pat) - to_x(mat['hsat3'][0], mat)
+        rise = max(H_NAME, min(max(overlap, 0), mat['tri_h']))
+        base_m = -HAP_GAP - rise
+        top = max(base_p + pat['top'], base_m + mat['top'])
+        bottom = base_m - stack(mat)
+        return base_p - bottom, base_m - bottom, top - bottom + TOP + BOT
+
+    if args.height_in:            # scale the tracks to fill --height_in
+        lo, hi = 0.01, 20.0
+        for _ in range(50):
+            sc = (lo + hi) / 2
+            lo, hi = ((sc, hi) if place(H_CENSAT * sc, H_STRAND * sc)[2]
+                      < args.height_in else (lo, sc))
+        H_CENSAT, H_STRAND = H_CENSAT * lo, H_STRAND * lo
+    pat['base'], mat['base'], fig_h = place(H_CENSAT, H_STRAND)
+    pat['base'] += BOT
+    mat['base'] += BOT
+    fig.set_size_inches(args.width_in, fig_h)
     ax = fig.add_axes([0, 0, 1, 1])
     ax.set_xlim(0, args.width_in)
     ax.set_ylim(0, fig_h)
     ax.axis('off')
 
-    if leg_h:
-        draw_legend(fig, leg_rows, head_w, LEFT, fig_h - 0.02, fs,
-                    args.width_in, fig_h)
-
-    max_span = max(d['we'] - d['ws'] for d in data)
-    bp_per_in = max_span / (args.width_in - LEFT - RIGHT)
-
-    def bars(recs, ws, y, h, color_of, rasterize=False, min_w=0.002, z=2):
+    # --- tracks and labels ---
+    def bars(recs, d, y, h, colors, rasterize=False):
         """All intervals of a track in one collection (keeps the PDF light)."""
         if recs:
-            ax.broken_barh([(LEFT + (s - ws) / bp_per_in,
-                             max((e - s) / bp_per_in, min_w)) for s, e, _ in recs],
-                           (y, h), facecolors=[color_of(v) for _, _, v in recs],
-                           edgecolor='none', linewidth=0, zorder=z,
+            ax.broken_barh([(to_x(s, d), max((e - s) / bp_per_in, 0.002))
+                            for s, e, _ in recs], (y, h),
+                           facecolors=[colors.get(v, DEFAULT_COLOR)
+                                       for *_, v in recs],
+                           edgecolor='none', linewidth=0, zorder=2,
                            rasterized=rasterize)
 
-    for i, d in enumerate(data):
-        ws = d['ws']
-        w = (d['we'] - ws) / bp_per_in
-        bt = fig_h - TOP - i * (BLOCK + GAP)
-        y_c = bt - H_LABEL - H_CENSAT
-        y_s = y_c - H_STRAND
-        y_r = y_s - H_RM
-
-        ax.text(LEFT, bt - H_LABEL * 0.45,
-                f'{d["sid"]}   {d["contig"].split("#")[-1]}   '
-                f'HSat3 {d["hsat3_mb"]:.1f} Mb',
-                ha='left', va='center', fontsize=fs * 0.9, fontweight='bold')
-        ax.add_patch(mpatches.Rectangle((LEFT, y_c), w, H_CENSAT,
-                                        facecolor=NONSAT_COLOR,
-                                        edgecolor='none', zorder=1))
-        bars(d['censat'], ws, y_c, H_CENSAT,
-             lambda c: CENSAT_COLORS.get(c, DEFAULT_COLOR))
-        bars(d['strand'], ws, y_s, H_STRAND,
-             lambda s: STRAND_COLORS.get(s, DEFAULT_COLOR), rasterize=True)
-        # RepeatMasker: satellite / simple repeat / other first, transposable
-        # elements on top so the larger records can't cover them; elements
-        # get a minimum width of 0.5 pt so sub-pixel insertions stay visible
-        is_te = lambda v: rm_class(v) in TE_CLASS_COLORS
-        bars([r for r in d['rm'] if not is_te(r[2])], ws, y_r, H_RM,
-             rm_color, rasterize=True)
-        bars([r for r in d['rm'] if is_te(r[2])], ws, y_r, H_RM, rm_color,
-             rasterize=True, min_w=0.5 / 72, z=3)
-        for lbl, y, h in (('cenSat', y_c, H_CENSAT), ('strand', y_s, H_STRAND),
-                          ('RepeatMasker', y_r, H_RM)):
+    def tracks(d, y_c, y_s):
+        """cenSat and strand tracks for one haplotype, framed and labeled."""
+        w = (d['we'] - d['ws']) / bp_per_in
+        bars(d['censat'], d, y_c, H_CENSAT, CENSAT_COLORS)
+        bars(d['strand'], d, y_s, H_STRAND, STRAND_COLORS, rasterize=True)
+        for lbl, y, h in (('cenSat', y_c, H_CENSAT), ('strand', y_s, H_STRAND)):
+            ax.add_patch(mpatches.Rectangle((LEFT, y), w, h,
+                                            facecolor=NONSAT_COLOR,
+                                            edgecolor='none', zorder=1))
             ax.add_patch(mpatches.Rectangle((LEFT, y), w, h, facecolor='none',
                                             edgecolor='black',
                                             linewidth=0.6 * k, zorder=4))
-            ax.text(LEFT - 0.06 * k, y + h / 2, lbl, ha='right', va='center',
-                    fontsize=fs * 0.75, fontweight='bold')
+            # side labels shrink with very thin tracks so they don't collide
+            ax.text(0, y + h / 2, lbl, ha='left', va='center',
+                    fontsize=min(fs * 0.75, max(h * 72 * 1.2, 5)),
+                    fontweight='bold')
 
-    # --- scale bar ---
-    scale = args.scale_mb * 1e6 if args.scale_mb else nice_scale(max_span)
-    sw_in = scale / bp_per_in
-    sy = BOT * 0.5
-    ax.plot([LEFT, LEFT + sw_in], [sy, sy], color='black', lw=lw,
-            solid_capstyle='butt')
-    for x in (LEFT, LEFT + sw_in):
-        ax.plot([x, x], [sy - 0.04 * k, sy + 0.04 * k], color='black', lw=lw)
-    ax.text(LEFT + sw_in + 0.08 * k, sy, f'{scale / 1e6:g} Mb', ha='left',
-            va='center', fontsize=fs * 0.85, fontweight='bold')
+    def size_labels(d, y_edge):
+        """Brackets just below the cenSat bottom edge (y_edge), label rows
+        below them. Labels hang from the row's top, so one-line labels
+        (active HOR) line up with the top line of two-line ones."""
+        y_line, tick = y_edge - brk * 0.5, brk * 0.3
+        for x0, x1, text, cx, row in d['packed']:
+            ax.plot([x0, x0, x1, x1],
+                    [y_line + tick, y_line, y_line, y_line + tick],
+                    color='black', lw=0.6 * k, solid_capstyle='butt',
+                    solid_joinstyle='miter')
+            ax.text(cx, y_edge - brk - row * row_h, text,
+                    ha='center', va='top', fontsize=lab_fs,
+                    fontweight='bold', linespacing=1.0)
 
-    # dpi sets the resolution of the rasterized strand and RM tracks
+    def triangle(d, y_base):
+        """Self-identity matrix rotated 45 degrees, pointing up from y_base
+        and lined up with the HSat3 array below it. The image is drawn in
+        (window i, window j) inches and mapped by x = x0 + (i + j)/2,
+        y = y_base + (j - i)/2."""
+        w = d['n_win'] * d['win'] / bp_per_in
+        x0 = to_x(d['hsat3'][0], d)
+        im = ax.imshow(triangle_rgba(d['n_win'], d['hits'], args.id_min),
+                       origin='lower', extent=(0, w, 0, w),
+                       interpolation='antialiased', aspect='auto')
+        im.set_transform(Affine2D(np.array([[0.5, 0.5, x0],
+                                            [-0.5, 0.5, y_base],
+                                            [0, 0, 1]])) + ax.transData)
+
+    def draw_name(d, y):
+        """Haplotype name, left-aligned with the track labels."""
+        ax.text(0, y, d['sid'], ha='left', va='bottom', fontsize=fs * 0.9,
+                fontweight='bold')
+
+    for d in (pat, mat):          # triangle + name, strand, cenSat, labels
+        draw_name(d, d['base'])
+        if 'hits' in d:
+            triangle(d, d['base'])
+        y_s = d['base'] - TRACK_GAP - H_STRAND
+        y_c = y_s - TRACK_GAP - H_CENSAT
+        tracks(d, y_c, y_s)
+        size_labels(d, y_c)
+
+    ax.set_xlim(0, args.width_in)            # imshow resets the limits
+    ax.set_ylim(0, fig_h)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
+    # dpi sets the resolution of the rasterized strand track
     plt.savefig(args.out, bbox_inches='tight', pad_inches=0.03, dpi=600)
     plt.close()
     print(f'Saved {args.out}')
